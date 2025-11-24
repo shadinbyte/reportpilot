@@ -1,0 +1,84 @@
+[project]
+name = "reportpilot"
+version = "0.1.0"
+description = "Automated monthly SEO client reports from Google Search Console and GA4"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "apscheduler>=3.11,<4",
+    "fastapi>=0.165.2",
+    "google-analytics-data>=0.23.3",
+    "google-api-python-client>=2.203.0",
+    "google-auth>=2.63.3",
+    "google-auth-httplib2>=0.4.4",
+    "jinja2>=3.1.6",
+    "markdown>=3.11.4",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1.10",
+    "structlog>=26.1.0",
+    "tenacity>=9.2.1",
+    "typer>=0.29.3",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+reportpilot = "reportpilot.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "import-linter>=2.17",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Scripts generate long markdown sentences, wrapping them would only hurt readability
+"scripts/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+mypy_path = "src:scripts:tests"
+
+[[tool.mypy.overrides]]
+module = ["googleapiclient.*", "google_auth_httplib2", "httplib2", "apscheduler.*", "markdown"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --import-mode=importlib"
+# Lets tests import shared doubles as "from doubles import ..."
+pythonpath = ["tests"]
+# A leaked connection or any new warning fails the run instead of scrolling past
+filterwarnings = ["error"]
+
+[tool.importlinter]
+root_package = "reportpilot"
+
+[[tool.importlinter.contracts]]
+name = "Feature layering and independence"
+type = "layers"
+layers = [
+    "(reportpilot.cli) | (reportpilot.main)",
+    "(reportpilot.bootstrap)",
+    "(reportpilot.features.pipeline)",
+    "(reportpilot.features.clients) | (reportpilot.features.sync) | (reportpilot.features.reports) | (reportpilot.features.delivery)",
+    "(reportpilot.features.metrics)",
+    "reportpilot.core",
+]
