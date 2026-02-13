@@ -1,0 +1,49 @@
+# SEO Report: {{ s.overview.client_name | cell }}, {{ report.month }}
+
+{% for w in s.overview.warnings %}
+> Note: {{ w | cell }}
+
+{% endfor %}
+## Overview
+
+| Metric | Value |
+|---|---|
+| Clicks | {{ s.overview.summary.clicks | intf }} |
+| Impressions | {{ s.overview.summary.impressions | intf }} |
+| CTR | {{ s.overview.summary.ctr | pct }} |
+| Average position | {{ s.overview.summary.position | num }} |
+| Sessions | {{ s.overview.summary.sessions | intf }} |
+| Users | {{ s.overview.summary.users | intf }} |
+| Pageviews | {{ s.overview.summary.pageviews | intf }} |
+
+## Change vs previous month
+
+| Metric | This month | Previous month | Change |
+|---|---|---|---|
+{% for name, row in s.comparison.rows.items() %}
+| {{ name | cell }} | {{ row.current | val(name) }} | {{ row.previous | val(name) }} | {{ row | change(name) }} |
+{% endfor %}
+
+## Top queries
+
+| Query | Clicks | Impressions | CTR | Position |
+|---|---|---|---|---|
+{% for i in s.top_queries["items"] %}
+| {{ i.key | cell }} | {{ i.clicks | intf }} | {{ i.impressions | intf }} | {{ i.ctr | pct }} | {{ i.position | num }} |
+{% endfor %}
+
+## Top pages in search
+
+| Page | Clicks | Impressions | CTR | Position |
+|---|---|---|---|---|
+{% for i in s.top_search_pages["items"] %}
+| {{ i.key | cell }} | {{ i.clicks | intf }} | {{ i.impressions | intf }} | {{ i.ctr | pct }} | {{ i.position | num }} |
+{% endfor %}
+
+## Top pages by traffic
+
+| Page | Sessions | Pageviews |
+|---|---|---|
+{% for i in s.top_traffic_pages["items"] %}
+| {{ i.page_path | cell }} | {{ i.sessions | intf }} | {{ i.pageviews | intf }} |
+{% endfor %}
