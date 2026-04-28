@@ -1,0 +1,117 @@
+name: Monthly report
+
+on:
+  schedule:
+    # 06:00 UTC on the 2nd, so the previous month's data has settled
+    - cron: "0 6 2 * *"
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "Month as YYYY-MM, empty means last month"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  # Needed to download the database artifact of an earlier run
+  actions: read
+
+# Two runs at once could mislabel a sync run as abandoned
+concurrency:
+  group: monthly-report
+  cancel-in-progress: false
+
+env:
+  DB_ARTIFACT: reportpilot-db
+  REPORTPILOT_DATABASE_URL: sqlite:///./state/reportpilot.db
+  REPORTPILOT_OUTPUT_DIR: ./out
+  REPORTPILOT_SOURCE: ${{ vars.REPORTPILOT_SOURCE || 'mock' }}
+  REPORTPILOT_SMTP_HOST: ${{ secrets.REPORTPILOT_SMTP_HOST }}
+  REPORTPILOT_SMTP_USERNAME: ${{ secrets.REPORTPILOT_SMTP_USERNAME }}
+  REPORTPILOT_SMTP_PASSWORD: ${{ secrets.REPORTPILOT_SMTP_PASSWORD }}
+  REPORTPILOT_SMTP_FROM: ${{ secrets.REPORTPILOT_SMTP_FROM }}
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      # The Actions cache is evicted after a week without use, an artifact lives 90 days
+      - name: Find the last database artifact
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Newest unexpired artifact, so a partial run (exit 10) still counts
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${DB_ARTIFACT}" \
+            --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the database
+        if: steps.last.outputs.run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.DB_ARTIFACT }}
+          path: state
+          run-id: ${{ steps.last.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Migrate
+        run: |
+          mkdir -p state
+          uv run --no-dev alembic upgrade head
+
+      - name: Write the Google key
+        if: env.REPORTPILOT_SOURCE == 'google'
+        env:
+          GOOGLE_KEY: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+        run: |
+          printf '%s' "$GOOGLE_KEY" > "$RUNNER_TEMP/google-key.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/google-key.json" >> "$GITHUB_ENV"
+
+      # Clients live in a secret because site URLs and emails are client data
+      - name: Import clients
+        env:
+          CLIENTS_JSON: ${{ secrets.REPORTPILOT_CLIENTS_JSON }}
+        run: |
+          if [ -n "$CLIENTS_JSON" ]; then
+            printf '%s' "$CLIENTS_JSON" > "$RUNNER_TEMP/clients.json"
+            uv run --no-dev reportpilot client import "$RUNNER_TEMP/clients.json"
+          fi
+
+      - name: Run every client
+        env:
+          MONTH: ${{ inputs.month }}
+        run: |
+          if [ -n "$MONTH" ]; then
+            uv run --no-dev reportpilot run-all --month "$MONTH"
+          else
+            uv run --no-dev reportpilot run-all
+          fi
+
+      # Upload even after a partial run (exit 10), so the synced data is not lost
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports-${{ github.run_id }}
+          path: out
+          if-no-files-found: ignore
+
+      - name: Upload the database
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.DB_ARTIFACT }}
+          path: state/reportpilot.db
+          retention-days: 90
+          if-no-files-found: ignore
